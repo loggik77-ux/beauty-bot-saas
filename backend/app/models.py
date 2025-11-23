@@ -1,8 +1,10 @@
-import uuid
+import enum
+from datetime import datetime
+from typing import List, Dict, Optional
 
 from pydantic import EmailStr
-from sqlmodel import Field, Relationship, SQLModel
-
+from sqlmodel import Field, JSON, Relationship, SQLModel
+import uuid
 
 # Shared properties
 class UserBase(SQLModel):
@@ -111,3 +113,99 @@ class TokenPayload(SQLModel):
 class NewPassword(SQLModel):
     token: str
     new_password: str = Field(min_length=8, max_length=128)
+
+
+#------------------------------------------------------------------------МОЕЕЕ
+
+# Начинаем с перечислений, чтобы не было ошибок и кто-то фигню не скинул
+# ============================== НАШИ ПЕРЕЧИСЛЕНИЯ ==============================
+class AppointmentStatus(str, enum.Enum):
+    confirmed = "confirmed"
+    cancelled = "cancelled"
+    completed = "completed"
+    noshow = "noshow"
+
+
+class ReminderType(str, enum.Enum):
+    h24 = "24h"
+    h1 = "1h"
+
+
+class ReminderStatus(str, enum.Enum):
+    pending = "pending"
+    sent = "sent"
+    failed = "failed"
+
+
+# ============================== НАШИ МОДЕЛИ ==============================
+
+class Salon(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, nullable=False)
+    owner_tg_id: int = Field(index=True, unique=True, nullable=False)  # убрал Optional — владелец всегда есть
+    address: Optional[str] = Field(default=None, max_length=255)
+
+    working_hours: Dict[str, List[str]] = Field(
+        default={
+            "monday": ["10:00", "20:00"],
+            "tuesday": ["10:00", "20:00"],
+            "wednesday": ["10:00", "20:00"],
+            "thursday": ["10:00", "20:00"],
+            "friday": ["10:00", "21:00"],
+            "saturday": ["10:00", "21:00"],
+            "sunday": ["10:00", "18:00"],
+        },
+        sa_type=JSON,
+    )
+
+    services: List[Dict[str, object]] = Field(
+        default=[
+            {"name": "Маникюр", "duration_min": 60, "price": 2000},
+            {"name": "Покрытие гель-лак", "duration_min": 90, "price": 2500},
+            {"name": "Стрижка женская", "duration_min": 90, "price": 3000},
+            {"name": "Стрижка мужская", "duration_min": 45, "price": 1500},
+        ],
+        sa_type=JSON,
+    )
+
+
+class Client(SQLModel, table=True):
+    tg_id: int = Field(primary_key=True)  # убрал Optional — это PK
+    name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=20)
+
+
+class Appointment(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    salon_id: int = Field(foreign_key="salon.id", index=True)
+    client_tg_id: int = Field(foreign_key="client.tg_id", index=True)
+
+    service_name: str = Field(max_length=255)
+    start_at: datetime = Field(index=True)  # переименовал в start_at — стандарт
+    end_at: datetime = Field()
+
+    status: AppointmentStatus = Field(default=AppointmentStatus.confirmed)
+
+
+class Reminder(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    appointment_id: int = Field(foreign_key="appointment.id", ondelete="CASCADE")
+    client_tg_id: int = Field(index=True)
+
+    remind_at: datetime = Field(index=True)
+    type: ReminderType
+    status: ReminderStatus = Field(default=ReminderStatus.pending)
+
+    
+class AppointmentCreate(SQLModel):
+    salon_id: int
+    client_tg_id: int
+    service_name: str
+    start_at: datetime
+    duration_min: int = 60
+
+
+class AppointmentPublic(Appointment):
+    """Чтобы не отдавать внутренние поля (если будут)"""
+    class Config:
+        from_attributes = True
